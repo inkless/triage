@@ -3635,10 +3635,10 @@ mod tests {
     fn approve_args_parse_flags_and_reject_garbage() {
         let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
 
-        let parsed = parse_approve_args(&args(&["--to", "UPR-329", "--deny", "--dry-run"]))
+        let parsed = parse_approve_args(&args(&["--to", "ABC-329", "--deny", "--dry-run"]))
             .unwrap()
             .unwrap();
-        assert_eq!(parsed.selector, "UPR-329");
+        assert_eq!(parsed.selector, "ABC-329");
         assert!(parsed.deny && parsed.dry_run);
 
         assert!(parse_approve_args(&args(&["--help"])).unwrap().is_none());

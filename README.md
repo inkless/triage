@@ -496,8 +496,9 @@ context_window = 1000000   # bypass auto-detect (use the 1M window)
 mode = "hook"  # "hook" or "tmux"; Claude only. Codex approvals always use tmux.
 
 [auditor]
-# Optional example. Triage preserves all footers by default.
-# claude_footer_trims = ["text to trim"]
+# Optional. Triage preserves all footers by default. Example: hide a managed
+# ask rule's footer from the auditor so it judges only the command.
+# claude_footer_trims = ["from enterprise managed settings says to ask"]
 
 [send]
 mode = "mailbox"        # "mailbox" (default) or "legacy" (paste into the pane)
@@ -518,7 +519,7 @@ If there are no sessions yet, the picker offers `$HOME`.
 
 The auditor system prompt lives separately at `~/.config/triage/auditor-prompt.md` (markdown, easier to hand-edit than embedded TOML strings). Empty/missing falls through to the compiled-in default.
 
-`claude_footer_trims` lists literal suffixes to match against Claude's footer below the command box, ignoring line wrapping. A match omits that footer from the Codex review input. Omit the setting or use `[]` to preserve every footer. Triage uses the original prompt for confirmation and routing.
+`claude_footer_trims` lists literal suffixes to match against Claude's footer below the command box, ignoring line wrapping and a trailing period. A match omits that footer from the Codex review input, and the auditor's verdict is applied like any other, including on prompts raised by a managed-settings ask rule. Omit the setting or use `[]` to preserve every footer. Triage uses the original prompt for confirmation and routing.
 
 ## Design notes
 

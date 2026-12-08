@@ -1,0 +1,17 @@
+────────────────────────────────────────
+Bash command
+Update pull request labels
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+│ gh pr edit 42 --remove-label risk:low
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+Rule Bash(gh pr edit:*) from enterprise managed settings
+says to ask.
+
+Do you want to proceed?
+❯ 1. Yes
+  2. No
+
+Tab to amend · Esc to cancel
+──────────────────────────── session ─

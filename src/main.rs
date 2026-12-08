@@ -1637,10 +1637,6 @@ fn drive_autonomous(app: &mut ui::AppState, sessions: &[models::Session]) {
                     &intent,
                     &payload.tool_name,
                     &tool_input,
-                    payload
-                        .claude_prompt
-                        .as_ref()
-                        .is_some_and(tmux::ClaudePermissionPrompt::managed_confirmation),
                 ),
                 Err(reason) => auditor::Verdict {
                     pid,
@@ -1733,13 +1729,6 @@ fn route_auto_claude_decision(
     {
         return Err("user-choice prompt is visible".to_string());
     }
-    let current = content.as_deref().and_then(tmux::claude_permission_prompt);
-    if current
-        .as_ref()
-        .is_some_and(tmux::ClaudePermissionPrompt::managed_confirmation)
-    {
-        return Err("Claude Code managed settings require manual confirmation".to_string());
-    }
     if mode == models::ApprovalMode::Hook
         && let Some(expected) = &payload.pending
     {
@@ -1761,7 +1750,10 @@ fn route_auto_claude_decision(
         .claude_prompt
         .as_ref()
         .ok_or("no audited pane permission")?;
-    let current = current.ok_or("permission prompt no longer visible")?;
+    let current = content
+        .as_deref()
+        .and_then(tmux::claude_permission_prompt)
+        .ok_or("permission prompt no longer visible")?;
     validate_claude_auto_route(expected, &current, approve)?;
     tmux::send_keys(
         target.ok_or("session has no pane")?,
@@ -2318,8 +2310,8 @@ mod tests {
             ("deny", shell, "Escape"),
             ("question", question, ""),
             ("question-deny", question, ""),
-            ("managed-approve", managed, ""),
-            ("managed-deny", managed, ""),
+            ("managed-approve", managed, "Enter"),
+            ("managed-deny", managed, "Escape"),
             ("managed-changed", managed_changed.as_str(), ""),
             ("changed", changed.as_str(), ""),
             ("no-selected", no.as_str(), ""),

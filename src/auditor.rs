@@ -125,7 +125,6 @@ pub fn run_audit(
     intent: &str,
     tool_name: &str,
     tool_input: &str,
-    manual_confirmation: bool,
 ) -> Verdict {
     let (system_prompt, _source) = load_system_prompt();
     let user_prompt = format!(
@@ -153,14 +152,6 @@ pub fn run_audit(
             format!("auditor subprocess failed: {error}"),
             String::new(),
         ),
-    };
-    let (decision, reason) = if manual_confirmation {
-        (
-            "WAIT".to_string(),
-            format!("Codex verdict {decision} — {reason} Manual confirmation required."),
-        )
-    } else {
-        (decision, reason)
     };
     let v = Verdict {
         pid,
@@ -407,7 +398,7 @@ pub fn audit(pid: u32) -> io::Result<()> {
     eprintln!("=== system prompt source: {source} ===");
     eprintln!("=== spawning codex exec (ephemeral, read-only) ===");
 
-    let v = run_audit(pid, &s.cwd, recap, intent, &tool_name, &tool_input, false);
+    let v = run_audit(pid, &s.cwd, recap, intent, &tool_name, &tool_input);
     println!("DECISION: {}", v.decision);
     println!("REASON:   {}", v.reason);
     Ok(())

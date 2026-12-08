@@ -738,19 +738,6 @@ pub struct ClaudePermissionPrompt {
 }
 
 impl ClaudePermissionPrompt {
-    pub fn managed_confirmation(&self) -> bool {
-        self.body
-            .rsplit_once("\nRule ")
-            .map(|(_, footer)| footer)
-            .or_else(|| self.body.strip_prefix("Rule "))
-            .is_some_and(|footer| {
-                normalized_footer(footer).ends_with(concat!(
-                    " from enterprise managed settings",
-                    " says to ask."
-                ))
-            })
-    }
-
     pub fn audit_body(&self, footer_trims: &[String]) -> &str {
         let Some(start) = self.footer_start else {
             return &self.body;
@@ -770,7 +757,11 @@ impl ClaudePermissionPrompt {
 }
 
 fn normalized_footer(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_end_matches(['.', ' '])
+        .to_string()
 }
 
 fn is_claude_permission_footer(line: &str) -> bool {
@@ -1332,7 +1323,7 @@ pub fn parse_pending_full(pane: &str) -> Option<String> {
 }
 
 /// A full-width rule, optionally carrying a session-name label
-/// (`──── agent-UPR-493 ─`) when the Claude session was started with `-n`.
+/// (`──── agent-ABC-493 ─`) when the Claude session was started with `-n`.
 fn is_outer_separator(s: &str) -> bool {
     s.starts_with('─')
         && s.ends_with('─')
@@ -1452,11 +1443,12 @@ Esc to cancel · Tab to amend
         assert!(prompt.approval_selected);
         assert!(prompt.body.contains("from enterprise managed settings"));
         assert_eq!(prompt.audit_body(&[]), prompt.body);
-        assert!(prompt.managed_confirmation());
         assert_eq!(
             prompt.audit_body(&trims),
             "Update pull request labels\n│ gh pr edit 42 --remove-label risk:low"
         );
+        let configured = ["from enterprise managed settings says to ask".to_string()];
+        assert_eq!(prompt.audit_body(&configured), prompt.audit_body(&trims));
         let wrapped = pane.replace("settings\nsays", "settings says");
         let wrapped = claude_permission_prompt(&wrapped).unwrap();
         assert_eq!(wrapped.audit_body(&trims), prompt.audit_body(&trims));
@@ -1470,7 +1462,6 @@ Esc to cancel · Tab to amend
             custom_footer.audit_body(&["approval shortcut.".into()]),
             prompt.audit_body(&trims)
         );
-        assert!(!custom_footer.managed_confirmation());
         let quoted_rule = pane.replace(
             "│ gh pr edit 42 --remove-label risk:low",
             "│ echo <<EOF\n│ The following is text to trim\n│ EOF",
@@ -1552,12 +1543,12 @@ Esc to cancel · Tab to amend
 
     #[test]
     fn permission_parser_accepts_a_session_name_in_the_bottom_border() {
-        // Regression: a session started with `-n agent-UPR-493` draws its name
+        // Regression: a session started with `-n agent-ABC-493` draws its name
         // into the rule below the footer, which read as extra screen content
         // and left auto mode skipping the prompt.
         let pane = include_str!("../tests/fixtures/claude-prompts/shell.txt");
         let rule = "─".repeat(40);
-        let labeled = format!("{pane}\n{rule} agent-UPR-493 ─\n");
+        let labeled = format!("{pane}\n{rule} agent-ABC-493 ─\n");
         assert!(claude_permission_prompt(&labeled).is_some());
         assert!(claude_permission_prompt(&format!("{pane}\n{rule} agent ─ x ─\n")).is_none());
     }
@@ -1566,7 +1557,7 @@ Esc to cancel · Tab to amend
     fn detects_claude_permission_prompt_with_added_footer_hint() {
         // Regression: Claude Code appended `· ctrl+e to explain` to this
         // footer after the exact-match anchor was written, which silently
-        // stopped detecting the prompt (TRI observed: agent-UPR-192 stuck at
+        // stopped detecting the prompt (TRI observed: agent-ABC-192 stuck at
         // Working with a live prompt on screen).
         let pane = r#"
 Do you want to proceed?
