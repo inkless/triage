@@ -602,7 +602,7 @@ fn inbox_commits_only_from_the_agents_current_session() {
     let ps = fx.dir.join("ps");
     let script = fs::read_to_string(&ps)
         .unwrap()
-        .replace("echo \"$CALLER_PID null codex\"; ", "")
+        .replace("echo \"$CALLER_PID S+ null codex\"; ", "")
         .replace("echo \"$CALLER_PID codex\"; ", "");
     fs::write(ps, script).unwrap();
     let id = "01900000-0000-7000-8000-000000000001";
