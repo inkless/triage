@@ -422,7 +422,7 @@ Known limits:
 
 Toggle with `A`. Off by default; persists across restart.
 
-Auto mode uses an authenticated `codex exec` on PATH to review captured tool requests from blocked Claude, Codex, or opencode sessions. The auditor runs from the system temporary directory with read-only sandboxing, ephemeral sessions, and no interactive approval channel. It receives the recent recap, user intent, and full tool request, then returns `APPROVE`, `DENY`, or `WAIT` with a one-line reason.
+Auto mode uses an authenticated `codex exec` on PATH with `gpt-6-luna` and low reasoning effort to review captured tool requests from blocked Claude, Codex, or opencode sessions. The auditor runs from the system temporary directory with read-only sandboxing, ephemeral sessions, and no interactive approval channel. It receives the recent recap, user intent, and full tool request, then returns `APPROVE`, `DENY`, or `WAIT` with a one-line reason.
 
 - `APPROVE` / `DENY` route through the same machinery as manual `a`/`d` (Claude hook decision file when available, tmux send-keys fallback; Codex visible-prompt routing; the opencode server for the audited request id).
 - For opencode, `a`/`d` and auto mode answer only the request shown on the row, and only while it is still pending. The auditor gets the tool call's full input and the user's latest prompt; a non-shell request whose input cannot be read whole waits for a person.
