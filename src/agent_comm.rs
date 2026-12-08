@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::config::{Config, SendMode};
+use crate::config::{Config, InterruptConfig, SendMode};
 use crate::mailbox::{self, Claim, DeliveredVia, HostId, Message, RenderItem, State, Store};
 use crate::models::{AttentionState, Provider, Session, session_display_label};
 use crate::opencode_api::Failure;
@@ -713,75 +713,70 @@ fn has_live_children(session: &Session) -> Result<bool, CliError> {
         session.pid,
         quiet_age.as_secs(),
         &String::from_utf8_lossy(&output.stdout),
+        &Config::load().interrupt,
     )
     .map_err(CliError::runtime)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BaselineService {
-    MemoryLauncher,
+    UvxLauncher(usize),
+    NpmLauncher(usize),
     PlaywrightLauncher,
-    SalesforceLauncher,
     Worker,
 }
 
-fn baseline_service(command: &[&str], parent: Option<BaselineService>) -> Option<BaselineService> {
+fn baseline_service(
+    command: &[&str],
+    parent: Option<BaselineService>,
+    services: &InterruptConfig,
+) -> Option<BaselineService> {
     use BaselineService::*;
     let executable = std::path::Path::new(*command.first()?)
         .file_name()?
         .to_str()?;
     let args = &command[1..];
+    let bin_script = |script: &str, bin: &str| {
+        script
+            .strip_suffix(bin)
+            .is_some_and(|dir| dir.ends_with("/node_modules/.bin/"))
+    };
     match (parent, executable, args) {
         (None, "codex-code-mode-host", []) => Some(Worker),
-        (
-            None,
-            "uv",
-            [
-                "tool",
-                "uvx",
-                "--from",
-                "git+ssh://git@github.com/Affirm/ai-memory-bank-mcp",
-                "mcp_memory_bank_setup",
-            ],
-        ) => Some(MemoryLauncher),
+        (None, "uv", ["tool", "uvx", "--from", from, name]) => services
+            .uvx_services
+            .iter()
+            .position(|service| service.from == *from && service.command == *name)
+            .map(UvxLauncher),
         (None, "npm", ["exec", package]) if package.starts_with("@playwright/mcp@") => {
             Some(PlaywrightLauncher)
         }
-        (
-            None,
-            "npm",
-            [
-                "exec",
-                package,
-                "--orgs",
-                "DEFAULT_TARGET_ORG",
-                "--toolsets",
-                "orgs,metadata,data,users",
-            ],
-        ) if package.starts_with("@salesforce/mcp@") => Some(SalesforceLauncher),
-        (Some(MemoryLauncher), "python" | "python3", [script])
+        (None, "npm", ["exec", package, ..]) => services
+            .npm_services
+            .iter()
+            .position(|service| {
+                package
+                    .strip_prefix(service.package.as_str())
+                    .is_some_and(|version| version.starts_with('@'))
+            })
+            .map(NpmLauncher),
+        (Some(UvxLauncher(index)), "python" | "python3", [script])
             if std::path::Path::new(script)
                 .file_name()
-                .is_some_and(|name| name == "mcp_memory_bank_setup") =>
+                .is_some_and(|name| {
+                    name.to_str() == Some(&services.uvx_services[index].command)
+                }) =>
         {
             Some(Worker)
         }
-        (Some(PlaywrightLauncher), "node", [script])
-            if script.ends_with("/node_modules/.bin/playwright-mcp") =>
+        (Some(PlaywrightLauncher), "node", [script]) if bin_script(script, "playwright-mcp") => {
+            Some(Worker)
+        }
+        (Some(NpmLauncher(index)), "node", [script, ..])
+            if bin_script(script, &services.npm_services[index].bin) =>
         {
             Some(Worker)
         }
-        (
-            Some(SalesforceLauncher),
-            "node",
-            [
-                script,
-                "--orgs",
-                "DEFAULT_TARGET_ORG",
-                "--toolsets",
-                "orgs,metadata,data,users",
-            ],
-        ) if script.ends_with("/node_modules/.bin/sf-mcp-server") => Some(Worker),
         _ => None,
     }
 }
@@ -812,7 +807,12 @@ pub(crate) fn elapsed_seconds(raw: &str) -> Option<u64> {
         .checked_add(seconds)
 }
 
-fn live_children_in_ps(pid: u32, quiet_seconds: u64, text: &str) -> Result<bool, &'static str> {
+fn live_children_in_ps(
+    pid: u32,
+    quiet_seconds: u64,
+    text: &str,
+    services: &InterruptConfig,
+) -> Result<bool, &'static str> {
     struct Process<'a> {
         pid: u32,
         parent: u32,
@@ -861,7 +861,7 @@ fn live_children_in_ps(pid: u32, quiet_seconds: u64, text: &str) -> Result<bool,
                     .is_some_and(|delta| delta <= 30)
                 && process.age > quiet_seconds.saturating_add(2);
             let service = startup_service
-                .then(|| baseline_service(&process.command, parent_service))
+                .then(|| baseline_service(&process.command, parent_service, services))
                 .flatten();
             let Some(service) = service else {
                 return Ok(true);
@@ -3322,15 +3322,30 @@ mod tests {
     #[test]
     fn interrupt_distinguishes_baseline_services_from_task_descendants() {
         let baseline = "100 1 S+ 19:00:00 codex
-101 100 S 19:00:00 /opt/homebrew/bin/uv tool uvx --from git+ssh://git@github.com/Affirm/ai-memory-bank-mcp mcp_memory_bank_setup
-102 101 S 18:59:58 /cache/bin/python /cache/bin/mcp_memory_bank_setup
+101 100 S 19:00:00 /opt/homebrew/bin/uv tool uvx --from git+ssh://git@example.com/org/memory-mcp memory_mcp_setup
+102 101 S 18:59:58 /cache/bin/python /cache/bin/memory_mcp_setup
 103 100 S 19:00:00 npm exec @playwright/mcp@0.0.68
 104 103 S 18:59:59 node /cache/node_modules/.bin/playwright-mcp
-105 100 S 19:00:00 npm exec @salesforce/mcp@0.25.0 --orgs DEFAULT_TARGET_ORG --toolsets orgs,metadata,data,users
-106 105 S 18:59:59 node /cache/node_modules/.bin/sf-mcp-server --orgs DEFAULT_TARGET_ORG --toolsets orgs,metadata,data,users
+105 100 S 19:00:00 npm exec @example/mcp@0.25.0 --workspace default
+106 105 S 18:59:59 node /cache/node_modules/.bin/example-mcp-server --workspace default
 107 100 S 18:59:51 /release/bin/codex-code-mode-host
 ";
-        assert_eq!(live_children_in_ps(100, 900, baseline), Ok(false));
+        let services = InterruptConfig {
+            uvx_services: vec![crate::config::UvxService {
+                from: "git+ssh://git@example.com/org/memory-mcp".into(),
+                command: "memory_mcp_setup".into(),
+            }],
+            npm_services: vec![crate::config::NpmService {
+                package: "@example/mcp".into(),
+                bin: "example-mcp-server".into(),
+            }],
+        };
+        let live = |pid, quiet, text: &str| live_children_in_ps(pid, quiet, text, &services);
+        assert_eq!(
+            live_children_in_ps(100, 900, baseline, &InterruptConfig::default()),
+            Ok(true)
+        );
+        assert_eq!(live(100, 900, baseline), Ok(false));
         for child in [
             "108 100 S 00:01 sleep 60",
             "108 107 S 00:01 node task.js",
@@ -3340,24 +3355,26 @@ mod tests {
             "108 100 S 00:01 /release/bin/codex-code-mode-host",
             "108 100 S 19:00:00 npm exec unrelated-mcp",
             "108 100 S 19:00:00 node /cache/node_modules/.bin/playwright-mcp",
+            "108 100 S 19:00:00 npm exec @example/mcp-extra@1.0.0",
+            "108 105 S 18:59:59 node /cache/node_modules/.bin/other-server",
         ] {
             assert_eq!(
-                live_children_in_ps(100, 900, &format!("{baseline}{child}")),
+                live(100, 900, &format!("{baseline}{child}")),
                 Ok(true),
                 "{child}"
             );
         }
         assert_eq!(
-            live_children_in_ps(100, 900, &baseline.replace("107 100 S", "107 100 R")),
+            live(100, 900, &baseline.replace("107 100 S", "107 100 R")),
             Ok(true)
         );
         assert_eq!(
-            live_children_in_ps(100, 900, &baseline.replace("18:59:51", "18:59:29")),
+            live(100, 900, &baseline.replace("18:59:51", "18:59:29")),
             Ok(true)
         );
-        assert_eq!(live_children_in_ps(100, 19 * 3600, baseline), Ok(true));
-        assert!(live_children_in_ps(999, 900, baseline).is_err());
-        assert!(live_children_in_ps(100, 900, "100 1 S invalid codex").is_err());
+        assert_eq!(live(100, 19 * 3600, baseline), Ok(true));
+        assert!(live(999, 900, baseline).is_err());
+        assert!(live(100, 900, "100 1 S invalid codex").is_err());
     }
 
     #[test]

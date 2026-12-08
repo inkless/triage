@@ -162,7 +162,7 @@ pub fn projects_dir() -> PathBuf {
 
 /// Encode a cwd to its `~/.claude/projects/` subdirectory name.
 /// Claude Code transforms both `/` and `.` to `-`, so e.g.
-/// `/Users/guangda.zhang/.worktrees/x` → `-Users-guangda-zhang--worktrees-x`.
+/// `/Users/jane.doe/.worktrees/x` → `-Users-jane-doe--worktrees-x`.
 pub fn encode_cwd(cwd: &Path) -> String {
     cwd.to_string_lossy()
         .chars()

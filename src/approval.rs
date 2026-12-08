@@ -357,7 +357,7 @@ pub fn truncate(s: &str, n: usize) -> String {
 /// 2. Fall back to cwd match. After `/clear` the sessions JSON keeps the
 ///    stale sessionId pointing at the pre-clear file, while the hook payload
 ///    carries the live sessionId — so a direct sessionId lookup misses.
-///    When multiple sessions share a cwd (e.g. two lakehouse panes), prefer
+///    When multiple sessions share a cwd (e.g. two panes in one repo), prefer
 ///    one whose tmux pane is currently active over arbitrary first-match.
 /// 3. If still ambiguous, attach to the first cwd-matching session — better
 ///    than dropping the approval entirely.

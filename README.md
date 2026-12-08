@@ -202,8 +202,8 @@ triage interrupt --to '%42'
 The command rechecks session identity and progress, requires a readable pane,
 and refuses permission prompts, unsent drafts, unfinished tool calls, live
 task processes, or a transcript that changes during the checks. Recognized sleeping
-startup services (Codex code-mode host and the supported memory-bank, Playwright,
-and Salesforce MCP launch chains) may remain: they must start within 30 seconds
+startup services (Codex code-mode host, the Playwright MCP launch chain, and any
+`[interrupt]` `uvx_services` / `npm_services` entries) may remain: they must start within 30 seconds
 of Codex and predate its last recorded progress. Every descendant is checked;
 new services, unknown commands, and browser/task children still block interruption. It sends one
 Escape and records the action in the message audit. There is no atomic lock
@@ -499,6 +499,13 @@ mode = "hook"  # "hook" or "tmux"; Claude only. Codex approvals always use tmux.
 # Optional. Triage preserves all footers by default. Example: hide a managed
 # ask rule's footer from the auditor so it judges only the command.
 # claude_footer_trims = ["from enterprise managed settings says to ask"]
+
+[interrupt]
+# Session-long MCP servers launched as `uv tool uvx --from <from> <command>`.
+# Interrupt treats them, and the python process they start, as baseline services.
+# uvx_services = [{ from = "git+ssh://git@github.com/org/repo", command = "mcp_setup" }]
+# Same for `npm exec <package>@<version> ...` and its `node_modules/.bin/<bin>` child.
+# npm_services = [{ package = "@org/mcp", bin = "org-mcp-server" }]
 
 [send]
 mode = "mailbox"        # "mailbox" (default) or "legacy" (paste into the pane)

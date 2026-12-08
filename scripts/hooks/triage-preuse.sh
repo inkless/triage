@@ -11,7 +11,7 @@
 #           "hooks": [
 #             {
 #               "type": "command",
-#               "command": "/Users/guangda.zhang/workspace/triage/scripts/hooks/triage-preuse.sh"
+#               "command": "/Users/dev/workspace/triage/scripts/hooks/triage-preuse.sh"
 #             }
 #           ]
 #         }

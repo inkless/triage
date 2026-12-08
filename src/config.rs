@@ -27,6 +27,7 @@ pub struct Config {
     pub new_agent: NewAgentConfig,
     pub approval_mode: ApprovalMode,
     pub auditor: AuditorConfig,
+    pub interrupt: InterruptConfig,
     pub send: SendConfig,
 }
 
@@ -34,6 +35,29 @@ pub struct Config {
 #[serde(default)]
 pub struct AuditorConfig {
     pub claude_footer_trims: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct InterruptConfig {
+    /// Session-long MCP servers started as `uv tool uvx --from <from>
+    /// <command>`, which `triage interrupt` treats as baseline services.
+    pub uvx_services: Vec<UvxService>,
+    /// Session-long MCP servers started as `npm exec <package>@<version>`,
+    /// whose `node .../node_modules/.bin/<bin>` child is also a baseline.
+    pub npm_services: Vec<NpmService>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct NpmService {
+    pub package: String,
+    pub bin: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct UvxService {
+    pub from: String,
+    pub command: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -171,6 +195,8 @@ struct DiskConfig {
     #[serde(default)]
     auditor: AuditorConfig,
     #[serde(default)]
+    interrupt: InterruptConfig,
+    #[serde(default)]
     send: Option<DiskSend>,
 }
 
@@ -282,6 +308,7 @@ impl From<DiskConfig> for Config {
         let mut cfg = Config {
             ntfy: d.ntfy,
             auditor: d.auditor,
+            interrupt: d.interrupt,
             ..Default::default()
         };
         if let Some(t) = d.thresholds {
@@ -379,6 +406,22 @@ fn infer_new_agent_provider_from_command(command: &str) -> Option<NewAgentProvid
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupt_uvx_services_are_read_from_config() {
+        assert!(Config::default().interrupt.uvx_services.is_empty());
+        let disk: DiskConfig = toml::from_str(
+            "[interrupt]\nuvx_services = [{ from = \"git+ssh://git@example.com/org/mcp\", command = \"mcp_setup\" }]",
+        )
+        .unwrap();
+        assert_eq!(
+            Config::from(disk).interrupt.uvx_services,
+            [UvxService {
+                from: "git+ssh://git@example.com/org/mcp".into(),
+                command: "mcp_setup".into(),
+            }]
+        );
+    }
 
     #[test]
     fn claude_footer_trims_can_be_replaced_or_disabled() {
