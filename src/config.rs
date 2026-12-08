@@ -26,7 +26,14 @@ pub struct Config {
     pub model: ModelConfig,
     pub new_agent: NewAgentConfig,
     pub approval_mode: ApprovalMode,
+    pub auditor: AuditorConfig,
     pub send: SendConfig,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct AuditorConfig {
+    pub claude_footer_trims: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -162,6 +169,8 @@ struct DiskConfig {
     #[serde(default)]
     approval: Option<DiskApproval>,
     #[serde(default)]
+    auditor: AuditorConfig,
+    #[serde(default)]
     send: Option<DiskSend>,
 }
 
@@ -272,6 +281,7 @@ impl From<DiskConfig> for Config {
     fn from(d: DiskConfig) -> Self {
         let mut cfg = Config {
             ntfy: d.ntfy,
+            auditor: d.auditor,
             ..Default::default()
         };
         if let Some(t) = d.thresholds {
@@ -369,6 +379,26 @@ fn infer_new_agent_provider_from_command(command: &str) -> Option<NewAgentProvid
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_footer_trims_can_be_replaced_or_disabled() {
+        assert!(Config::default().auditor.claude_footer_trims.is_empty());
+        let omitted: DiskConfig = toml::from_str("[auditor]").unwrap();
+        assert!(Config::from(omitted).auditor.claude_footer_trims.is_empty());
+        let custom: DiskConfig =
+            toml::from_str("[auditor]\nclaude_footer_trims = [\"Custom footer.\"]").unwrap();
+        assert_eq!(
+            Config::from(custom).auditor.claude_footer_trims,
+            ["Custom footer."]
+        );
+        let disabled: DiskConfig = toml::from_str("[auditor]\nclaude_footer_trims = []").unwrap();
+        assert!(
+            Config::from(disabled)
+                .auditor
+                .claude_footer_trims
+                .is_empty()
+        );
+    }
 
     #[test]
     fn send_defaults_to_mailbox_and_legacy_can_be_chosen() {

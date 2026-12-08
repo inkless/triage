@@ -1607,6 +1607,11 @@ fn drive_autonomous(app: &mut ui::AppState, sessions: &[models::Session]) {
         let pane_target = s.pane.as_ref().map(|p| p.target.clone());
         let pane_id = s.pane.as_ref().map(|p| p.pane_id.clone());
         let opencode_target = (s.provider == models::Provider::Opencode).then(|| s.clone());
+        let audit_input = match (&payload.pending, &payload.claude_prompt) {
+            (None, Some(prompt)) => prompt.audit_body(&app.config.auditor.claude_footer_trims),
+            _ => &payload.tool_input,
+        }
+        .to_string();
         let provider = s.provider;
         let approval_mode = app.approval_mode;
         let tx = app.audit_tx.clone();
@@ -1622,7 +1627,7 @@ fn drive_autonomous(app: &mut ui::AppState, sessions: &[models::Session]) {
                     agent_comm::opencode_audit_input(&target.session_id, seen)
                         .map(|(input, prompt)| (input, prompt.unwrap_or(intent)))
                 }
-                _ => Ok((payload.tool_input.clone(), intent)),
+                _ => Ok((audit_input, intent)),
             };
             let mut v = match prepared {
                 Ok((tool_input, intent)) => auditor::run_audit(
@@ -1632,6 +1637,10 @@ fn drive_autonomous(app: &mut ui::AppState, sessions: &[models::Session]) {
                     &intent,
                     &payload.tool_name,
                     &tool_input,
+                    payload
+                        .claude_prompt
+                        .as_ref()
+                        .is_some_and(tmux::ClaudePermissionPrompt::managed_confirmation),
                 ),
                 Err(reason) => auditor::Verdict {
                     pid,
@@ -1724,6 +1733,13 @@ fn route_auto_claude_decision(
     {
         return Err("user-choice prompt is visible".to_string());
     }
+    let current = content.as_deref().and_then(tmux::claude_permission_prompt);
+    if current
+        .as_ref()
+        .is_some_and(tmux::ClaudePermissionPrompt::managed_confirmation)
+    {
+        return Err("Claude Code managed settings require manual confirmation".to_string());
+    }
     if mode == models::ApprovalMode::Hook
         && let Some(expected) = &payload.pending
     {
@@ -1745,10 +1761,7 @@ fn route_auto_claude_decision(
         .claude_prompt
         .as_ref()
         .ok_or("no audited pane permission")?;
-    let current = content
-        .as_deref()
-        .and_then(tmux::claude_permission_prompt)
-        .ok_or("permission prompt no longer visible")?;
+    let current = current.ok_or("permission prompt no longer visible")?;
     validate_claude_auto_route(expected, &current, approve)?;
     tmux::send_keys(
         target.ok_or("session has no pane")?,
@@ -2239,16 +2252,20 @@ mod tests {
     }
 
     #[test]
-    fn automatic_claude_routing_sends_no_input_to_changed_or_question_prompts() {
+    fn automatic_claude_routing_checks_the_live_prompt() {
         use std::fs;
         use std::os::unix::fs::PermissionsExt;
         use std::process::Command as ProcessCommand;
         if let Ok(root) = std::env::var("TRIAGE_AUTO_ROUTE_TEST_ROOT") {
             let scenario = std::env::var("TRIAGE_AUTO_ROUTE_SCENARIO").unwrap();
-            let shell = include_str!("../tests/fixtures/claude-prompts/shell.txt");
+            let audited_screen = if scenario.starts_with("managed-") {
+                include_str!("../tests/fixtures/claude-prompts/managed-confirmation.txt")
+            } else {
+                include_str!("../tests/fixtures/claude-prompts/shell.txt")
+            };
             let mut payload = super::claude_audit_payload(
                 &auto_test_session(),
-                Some(shell),
+                Some(audited_screen),
                 crate::models::ApprovalMode::Tmux,
             )
             .unwrap();
@@ -2286,10 +2303,12 @@ mod tests {
         }
         let shell = include_str!("../tests/fixtures/claude-prompts/shell.txt");
         let question = include_str!("../tests/fixtures/claude-prompts/layout-question.txt");
+        let managed = include_str!("../tests/fixtures/claude-prompts/managed-confirmation.txt");
         let no = shell
             .replace("❯ 1. Yes", "  1. Yes")
             .replace("  3. No", "❯ 3. No");
         let changed = shell.replace("cargo test", "git push");
+        let managed_changed = managed.replace("pr edit 42", "pr edit 43");
         let quoted = shell
             .lines()
             .map(|line| format!("│ {line}\n"))
@@ -2299,6 +2318,9 @@ mod tests {
             ("deny", shell, "Escape"),
             ("question", question, ""),
             ("question-deny", question, ""),
+            ("managed-approve", managed, ""),
+            ("managed-deny", managed, ""),
+            ("managed-changed", managed_changed.as_str(), ""),
             ("changed", changed.as_str(), ""),
             ("no-selected", no.as_str(), ""),
             ("dismissed", "❯ empty composer\n", ""),
@@ -2344,7 +2366,7 @@ esac
             let output = ProcessCommand::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
-                    "tests::automatic_claude_routing_sends_no_input_to_changed_or_question_prompts",
+                    "tests::automatic_claude_routing_checks_the_live_prompt",
                     "--nocapture",
                 ])
                 .env("TRIAGE_AUTO_ROUTE_TEST_ROOT", &dir)

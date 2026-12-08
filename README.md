@@ -1,6 +1,6 @@
 # triage
 
-A Rust TUI to **triage parallel Claude Code and Codex CLI sessions across tmux panes** — sort by attention priority, optionally let a Sonnet auditor handle routine approvals so you don't babysit every prompt.
+A Rust TUI to **triage parallel Claude Code and Codex CLI sessions across tmux panes** — sort by attention priority, optionally let a Codex auditor handle routine approvals so you don't babysit every prompt.
 
 Reads files the agents already write:
 
@@ -422,7 +422,7 @@ Known limits:
 
 Toggle with `A`. Off by default; persists across restart.
 
-When on, each refresh spawns `claude -p --model claude-sonnet-4-6 --tools "" --name triage-auditor` for any Blocked Claude, Codex or opencode session with a captured tool request. The auditor is Claude Sonnet for both providers; triage does not spawn Codex as the reviewer. The auditor receives the session's recent recap + intent + tool + full tool input and returns `APPROVE` / `DENY` / `WAIT` with a one-line reason.
+Auto mode uses an authenticated `codex exec` on PATH to review captured tool requests from blocked Claude, Codex, or opencode sessions. The auditor runs from the system temporary directory with read-only sandboxing, ephemeral sessions, and no interactive approval channel. It receives the recent recap, user intent, and full tool request, then returns `APPROVE`, `DENY`, or `WAIT` with a one-line reason.
 
 - `APPROVE` / `DENY` route through the same machinery as manual `a`/`d` (Claude hook decision file when available, tmux send-keys fallback; Codex visible-prompt routing; the opencode server for the audited request id).
 - For opencode, `a`/`d` and auto mode answer only the request shown on the row, and only while it is still pending. The auditor gets the tool call's full input and the user's latest prompt; a non-shell request whose input cannot be read whole waits for a person.
@@ -437,9 +437,9 @@ restarting triage silently baselines existing rows instead of replaying alerts.
 
 Decisions append to `~/.config/triage/auto-decisions.jsonl` (one JSON object per line, includes cost + duration). Press `l` (or `H`) for the audit-history overlay.
 
-**Safety**: the prompt explicitly approves routine repo work (Read/Glob/Grep, builds, tests, git ops, `gh pr create/edit`, file edits in the repo) plus Jira issue creation and status transitions. It denies destructive actions (`rm -rf`, force-push to main, dropping data, `sudo`, shared-infrastructure writes), and WAITs when the action itself is in a middle zone — unfamiliar API, unreadable Bash flags, paths outside the repo. Customize via `~/.config/triage/auditor-prompt.md` (or `$TRIAGE_AUDITOR_PROMPT_FILE`).
+**Safety**: the prompt explicitly approves routine repo work (Read/Glob/Grep, builds, tests, git ops, `gh pr create/edit`, file edits in the repo) plus Jira issue creation and status transitions. It denies destructive actions (`rm -rf`, force-push to main, dropping data, `sudo`, shared-infrastructure writes), and WAITs when the action itself is in a middle zone — unfamiliar API, unreadable Bash flags, paths outside the repo. Customize via `~/.config/triage/auditor-prompt.md`.
 
-Per-call budget is `--max-budget-usd 1.00`. Typical Sonnet round-trip: 10–25s and \$0.02–0.05 per audit.
+Triage records elapsed time for each Codex audit. The Codex CLI does not report per-call USD cost. Subprocess failures and invalid responses produce `WAIT`.
 
 ## Hook setup (optional)
 
@@ -495,6 +495,10 @@ context_window = 1000000   # bypass auto-detect (use the 1M window)
 [approval]
 mode = "hook"  # "hook" or "tmux"; Claude only. Codex approvals always use tmux.
 
+[auditor]
+# Optional example. Triage preserves all footers by default.
+# claude_footer_trims = ["text to trim"]
+
 [send]
 mode = "mailbox"        # "mailbox" (default) or "legacy" (paste into the pane)
 pointer_grace_secs = 3  # how long Codex mail waits for the next prompt before a wake line
@@ -513,6 +517,8 @@ If there are no sessions yet, the picker offers `$HOME`.
 **Security**: `chmod 600 ~/.config/triage/config.toml`. Triage refuses to load and warns if perms allow group/other read — the `[ntfy].token` field would otherwise be leakable. Every section then falls back to its default, including `[send]`.
 
 The auditor system prompt lives separately at `~/.config/triage/auditor-prompt.md` (markdown, easier to hand-edit than embedded TOML strings). Empty/missing falls through to the compiled-in default.
+
+`claude_footer_trims` lists literal suffixes to match against Claude's footer below the command box, ignoring line wrapping. A match omits that footer from the Codex review input. Omit the setting or use `[]` to preserve every footer. Triage uses the original prompt for confirmation and routing.
 
 ## Design notes
 

@@ -734,6 +734,52 @@ pub fn capture_pane_visible_ansi(target: &str) -> Option<String> {
 pub struct ClaudePermissionPrompt {
     pub body: String,
     pub approval_selected: bool,
+    footer_start: Option<usize>,
+}
+
+impl ClaudePermissionPrompt {
+    pub fn managed_confirmation(&self) -> bool {
+        self.body
+            .rsplit_once("\nRule ")
+            .map(|(_, footer)| footer)
+            .or_else(|| self.body.strip_prefix("Rule "))
+            .is_some_and(|footer| {
+                normalized_footer(footer).ends_with(concat!(
+                    " from enterprise managed settings",
+                    " says to ask."
+                ))
+            })
+    }
+
+    pub fn audit_body(&self, footer_trims: &[String]) -> &str {
+        let Some(start) = self.footer_start else {
+            return &self.body;
+        };
+        let (action, footer) = self.body.split_at(start);
+        let footer = normalized_footer(footer);
+        if footer_trims
+            .iter()
+            .map(|suffix| normalized_footer(suffix))
+            .any(|suffix| !suffix.is_empty() && footer.ends_with(&suffix))
+        {
+            action.trim_end()
+        } else {
+            &self.body
+        }
+    }
+}
+
+fn normalized_footer(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_claude_permission_footer(line: &str) -> bool {
+    let mut hints = line.split(" · ");
+    match hints.next() {
+        Some("Esc to cancel") => true,
+        Some("Tab to amend") => hints.any(|hint| hint == "Esc to cancel"),
+        _ => false,
+    }
 }
 
 pub fn has_claude_user_choice_prompt(pane: &str) -> bool {
@@ -769,7 +815,7 @@ pub fn claude_permission_prompt_checked(
     let lines: Vec<_> = plain.lines().map(str::trim).collect();
     let footer = lines
         .iter()
-        .rposition(|line| line.starts_with("Esc to cancel"))
+        .rposition(|line| is_claude_permission_footer(line))
         .ok_or("no 'Esc to cancel' footer on screen")?;
     if lines[footer + 1..]
         .iter()
@@ -814,8 +860,25 @@ pub fn claude_permission_prompt_checked(
     }
     let body = parse_pending_full(&lines[header.unwrap_or(0)..=footer].join("\n"))
         .ok_or("could not read the prompt body")?;
+    let before_options = &lines[header.unwrap_or(0)..options_start];
+    let footer_start = before_options
+        .iter()
+        .rposition(|line| is_inner_separator(line))
+        .and_then(|divider| {
+            let footer_lines: Vec<_> = before_options[divider + 1..]
+                .iter()
+                .copied()
+                .filter(|line| !line.is_empty() && !line.starts_with("Do you want"))
+                .collect();
+            if footer_lines.is_empty() || footer_lines.iter().any(|line| line.starts_with('│')) {
+                return None;
+            }
+            let action = body.strip_suffix(&footer_lines.join("\n"))?;
+            (!action.trim().is_empty()).then_some(action.len())
+        });
     Ok(ClaudePermissionPrompt {
         body,
+        footer_start,
         approval_selected: lines[selected].strip_prefix("❯ ").is_some_and(|line| {
             line.strip_prefix("1. ")
                 .or_else(|| line.strip_prefix("2. "))
@@ -858,21 +921,12 @@ pub fn selected_option_is_one_time_yes(pane: &str) -> bool {
 /// trimmed whole-line matches:
 ///
 ///   `❯ 1. Yes`             (the live cursor on option 1)
-///   `Esc to cancel · ...`  (the prompt footer, keyed on its stable prefix)
+///   A permission footer containing the `Esc to cancel` hint
 ///
 /// Anchoring on whole lines (not substring-anywhere) is what keeps this from
 /// false-firing on code edits / diffs / prose that *quote* these strings
 /// inside source — Claude renders them on their own lines (with at most
 /// leading whitespace), while a quote in code has surrounding chars.
-///
-/// The footer is matched by prefix, not full equality: Claude Code has
-/// repeatedly appended new trailing hints to this same footer (e.g. `· Tab to
-/// amend`, then `· ctrl+e to explain`), and each addition silently broke an
-/// exact-match anchor, leaving live permission prompts undetected until
-/// someone noticed a row stuck at Working. `Esc to cancel` is the one prefix
-/// that has survived every observed revision; matching on it (rather than
-/// enumerating every known suffix combination) means a future added hint
-/// doesn't require another patch here.
 pub fn has_pending_permission_prompt(pane: &str) -> bool {
     let mut found_cursor = false;
     let mut found_footer = false;
@@ -881,7 +935,7 @@ pub fn has_pending_permission_prompt(pane: &str) -> bool {
         if trimmed == "❯ 1. Yes" {
             found_cursor = true;
         }
-        if trimmed.starts_with("Esc to cancel") {
+        if is_claude_permission_footer(trimmed) {
             found_footer = true;
         }
         if found_cursor && found_footer {
@@ -1387,6 +1441,53 @@ Esc to cancel · Tab to amend
 "#;
 
         assert!(has_pending_permission_prompt(pane));
+    }
+
+    #[test]
+    fn parses_a_managed_confirmation_with_the_cancel_hint_last() {
+        let pane = include_str!("../tests/fixtures/claude-prompts/managed-confirmation.txt");
+        let trims = ["says to ask.".to_string()];
+        assert!(has_pending_permission_prompt(pane));
+        let prompt = claude_permission_prompt(pane).unwrap();
+        assert!(prompt.approval_selected);
+        assert!(prompt.body.contains("from enterprise managed settings"));
+        assert_eq!(prompt.audit_body(&[]), prompt.body);
+        assert!(prompt.managed_confirmation());
+        assert_eq!(
+            prompt.audit_body(&trims),
+            "Update pull request labels\n│ gh pr edit 42 --remove-label risk:low"
+        );
+        let wrapped = pane.replace("settings\nsays", "settings says");
+        let wrapped = claude_permission_prompt(&wrapped).unwrap();
+        assert_eq!(wrapped.audit_body(&trims), prompt.audit_body(&trims));
+        let custom_footer = pane.replace(
+            "Rule Bash(gh pr edit:*) from enterprise managed settings\nsays to ask.",
+            "Use approval shortcut.",
+        );
+        let custom_footer = claude_permission_prompt(&custom_footer).unwrap();
+        assert_eq!(custom_footer.audit_body(&trims), custom_footer.body);
+        assert_eq!(
+            custom_footer.audit_body(&["approval shortcut.".into()]),
+            prompt.audit_body(&trims)
+        );
+        assert!(!custom_footer.managed_confirmation());
+        let quoted_rule = pane.replace(
+            "│ gh pr edit 42 --remove-label risk:low",
+            "│ echo <<EOF\n│ The following is text to trim\n│ EOF",
+        );
+        let quoted_rule = claude_permission_prompt(&quoted_rule).unwrap();
+        assert!(
+            quoted_rule
+                .audit_body(&trims)
+                .contains("│ The following is text to trim")
+        );
+
+        let quoted_footer = pane.replace(
+            "Tab to amend · Esc to cancel",
+            "│ Tab to amend · Esc to cancel",
+        );
+        assert!(!has_pending_permission_prompt(&quoted_footer));
+        assert!(claude_permission_prompt(&quoted_footer).is_none());
     }
 
     #[test]
