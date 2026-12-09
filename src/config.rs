@@ -31,10 +31,24 @@ pub struct Config {
     pub send: SendConfig,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct AuditorConfig {
     pub claude_footer_trims: Vec<String>,
+    /// Codex model for audits; empty uses Codex's own default.
+    pub model: String,
+    /// Codex `model_reasoning_effort`; empty uses Codex's own default.
+    pub reasoning_effort: String,
+}
+
+impl Default for AuditorConfig {
+    fn default() -> Self {
+        Self {
+            claude_footer_trims: Vec::new(),
+            model: "gpt-6-luna".to_string(),
+            reasoning_effort: "low".to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -406,6 +420,22 @@ fn infer_new_agent_provider_from_command(command: &str) -> Option<NewAgentProvid
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auditor_model_and_effort_default_and_override() {
+        let auditor = Config::default().auditor;
+        assert_eq!(
+            (auditor.model.as_str(), auditor.reasoning_effort.as_str()),
+            ("gpt-6-luna", "low")
+        );
+        let omitted: DiskConfig = toml::from_str("[auditor]\nclaude_footer_trims = []").unwrap();
+        assert_eq!(Config::from(omitted).auditor.model, "gpt-6-luna");
+        let custom: DiskConfig =
+            toml::from_str("[auditor]\nmodel = \"gpt-6.2-sol\"\nreasoning_effort = \"\"").unwrap();
+        let auditor = Config::from(custom).auditor;
+        assert_eq!(auditor.model, "gpt-6.2-sol");
+        assert!(auditor.reasoning_effort.is_empty());
+    }
 
     #[test]
     fn interrupt_uvx_services_are_read_from_config() {

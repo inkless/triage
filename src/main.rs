@@ -1615,6 +1615,7 @@ fn drive_autonomous(app: &mut ui::AppState, sessions: &[models::Session]) {
         let provider = s.provider;
         let approval_mode = app.approval_mode;
         let tx = app.audit_tx.clone();
+        let auditor_config = app.config.auditor.clone();
         // Stake the claim BEFORE spawning so the hook sees it on its next
         // poll (within 500ms) and extends its deadline.
         if let Some(ref uuid) = uuid {
@@ -1637,6 +1638,7 @@ fn drive_autonomous(app: &mut ui::AppState, sessions: &[models::Session]) {
                     &intent,
                     &payload.tool_name,
                     &tool_input,
+                    &auditor_config,
                 ),
                 Err(reason) => auditor::Verdict {
                     pid,
