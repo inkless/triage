@@ -3577,10 +3577,10 @@ mod tests {
         );
         let header = CLAUDE_SHELL_PROMPT
             .replace("Run shell command", "Something else")
-            .replace("Do you want to proceed?", "Continue?");
+            .replace("Do you want to proceed?", "Continue.");
         assert_eq!(
             evaluate_approve_gate(Provider::Claude, &header, false),
-            Err("no tool header or 'Do you want ...' question above the options")
+            Err("no tool header or question above the options")
         );
         assert_eq!(
             evaluate_approve_gate(Provider::Claude, "$ ls\n", false),
@@ -3611,7 +3611,7 @@ mod tests {
         let no_question = CLAUDE_TALL_PROMPT.replace(" Do you want to proceed?\n", "");
         assert_eq!(
             evaluate_approve_gate(Provider::Claude, &no_question, false),
-            Err("no tool header or 'Do you want ...' question above the options")
+            Err("no tool header or question above the options")
         );
     }
 

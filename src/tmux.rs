@@ -764,13 +764,64 @@ fn normalized_footer(text: &str) -> String {
         .to_string()
 }
 
+/// The key-hint line under a permission prompt: `·`-separated hints in any
+/// order and casing, one of them "esc to cancel". Every hint must look like
+/// a short key hint, so a quoted copy in a `│` code block or a shell string
+/// never matches.
 fn is_claude_permission_footer(line: &str) -> bool {
-    let mut hints = line.split(" · ");
-    match hints.next() {
-        Some("Esc to cancel") => true,
-        Some("Tab to amend") => hints.any(|hint| hint == "Esc to cancel"),
-        _ => false,
+    let hints: Vec<_> = line.split('·').map(str::trim).collect();
+    hints.iter().all(|hint| {
+        !hint.is_empty()
+            && hint.chars().count() <= 40
+            && !hint.chars().any(|c| {
+                ('\u{2500}'..='\u{257F}').contains(&c) || matches!(c, '"' | '\'' | '`' | '$' | ';')
+            })
+    }) && hints
+        .iter()
+        .any(|hint| hint.eq_ignore_ascii_case("esc to cancel"))
+}
+
+/// A permission-menu option: `❯ 2. Yes, and …` is `(true, 2, "Yes, and …")`.
+fn claude_option(line: &str) -> Option<(bool, u32, &str)> {
+    let line = line.trim();
+    let (selected, rest) = match line.strip_prefix('❯') {
+        Some(rest) => (true, rest.trim_start()),
+        None => (false, line),
+    };
+    let (number, text) = rest.split_once('.')?;
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+        return None;
     }
+    Some((selected, number.parse().ok()?, text.trim()))
+}
+
+fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
+    text.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+/// "Yes" or a "Yes, …" variant.
+fn is_yes_option(text: &str) -> bool {
+    text.eq_ignore_ascii_case("yes") || starts_with_ignore_case(text, "yes,")
+}
+
+fn is_first_yes_option(line: &str) -> bool {
+    claude_option(line).is_some_and(|(_, number, text)| number == 1 && is_yes_option(text))
+}
+
+/// Index of the question line ("Do you want to proceed?", or another short
+/// question) directly above the options, skipping blank lines. Code (`│`)
+/// and `key: value` parameter lines are content even when they end in `?`.
+fn prompt_question<S: AsRef<str>>(lines: &[S]) -> Option<usize> {
+    let index = lines
+        .iter()
+        .rposition(|line| !line.as_ref().trim().is_empty())?;
+    let line = lines[index].as_ref().trim();
+    let question = line.ends_with('?')
+        && !line.starts_with('│')
+        && !line.contains(':')
+        && line.chars().count() <= 100;
+    (starts_with_ignore_case(line, "do you want") || question).then_some(index)
 }
 
 pub fn has_claude_user_choice_prompt(pane: &str) -> bool {
@@ -816,42 +867,36 @@ pub fn claude_permission_prompt_checked(
     }
     let selected = lines[..footer]
         .iter()
-        .rposition(|line| line.starts_with("❯ "))
+        .rposition(|line| line.starts_with('❯'))
         .ok_or("no highlighted option above the footer")?;
     let options_start = lines[..=selected]
         .iter()
-        .rposition(|line| {
-            let line = line.strip_prefix("❯ ").unwrap_or(line);
-            line == "1. Yes" || line.starts_with("1. Yes,")
-        })
+        .rposition(|line| is_first_yes_option(line))
         .ok_or("no '1. Yes' option at or above the highlight")?;
     // A tall command (long heredoc) can push the tool header off the top of
     // the visible screen, so the "Do you want ..." question directly above the
     // options is an equally good anchor.
     let header = lines[..options_start].iter().rposition(|line| {
-        matches!(
-            *line,
-            "Run shell command"
-                | "Bash command"
-                | "Edit file"
-                | "Write file"
-                | "Tool use"
-                | "Web search"
-                | "Read file"
-                | "Fetch URL"
-        )
-    });
-    let question_above = lines[..options_start]
+        [
+            "Run shell command",
+            "Bash command",
+            "Edit file",
+            "Write file",
+            "Tool use",
+            "Web search",
+            "Read file",
+            "Fetch URL",
+        ]
         .iter()
-        .rev()
-        .find(|line| !line.is_empty())
-        .is_some_and(|line| line.starts_with("Do you want"));
-    if header.is_none() && !question_above {
-        return Err("no tool header or 'Do you want ...' question above the options");
+        .any(|header| line.eq_ignore_ascii_case(header))
+    });
+    let question = prompt_question(&lines[..options_start]);
+    if header.is_none() && question.is_none() {
+        return Err("no tool header or question above the options");
     }
     let body = parse_pending_full(&lines[header.unwrap_or(0)..=footer].join("\n"))
         .ok_or("could not read the prompt body")?;
-    let before_options = &lines[header.unwrap_or(0)..options_start];
+    let before_options = &lines[header.unwrap_or(0)..question.unwrap_or(options_start)];
     let footer_start = before_options
         .iter()
         .rposition(|line| is_inner_separator(line))
@@ -859,7 +904,7 @@ pub fn claude_permission_prompt_checked(
             let footer_lines: Vec<_> = before_options[divider + 1..]
                 .iter()
                 .copied()
-                .filter(|line| !line.is_empty() && !line.starts_with("Do you want"))
+                .filter(|line| !line.is_empty())
                 .collect();
             if footer_lines.is_empty() || footer_lines.iter().any(|line| line.starts_with('│')) {
                 return None;
@@ -870,11 +915,8 @@ pub fn claude_permission_prompt_checked(
     Ok(ClaudePermissionPrompt {
         body,
         footer_start,
-        approval_selected: lines[selected].strip_prefix("❯ ").is_some_and(|line| {
-            line.strip_prefix("1. ")
-                .or_else(|| line.strip_prefix("2. "))
-                .is_some_and(|choice| choice == "Yes" || choice.starts_with("Yes,"))
-        }),
+        approval_selected: claude_option(lines[selected])
+            .is_some_and(|(_, number, text)| matches!(number, 1 | 2) && is_yes_option(text)),
     })
 }
 
@@ -904,36 +946,34 @@ pub fn selected_option_is_one_time_yes(pane: &str) -> bool {
         }
         _ => line,
     };
-    text.starts_with("Yes") && !text.starts_with("Yes, and ")
+    starts_with_ignore_case(text, "yes") && !starts_with_ignore_case(text, "yes, and ")
 }
 
 /// True iff the captured pane shows a Claude permission prompt UI in its
 /// most recent block. We require two distinct UI lines to BOTH appear as
 /// trimmed whole-line matches:
 ///
-///   `❯ 1. Yes`             (the live cursor on option 1)
-///   A permission footer containing the `Esc to cancel` hint
+///   `1. Yes` (or `1. Yes, …`) with the `❯` cursor on some option
+///   A permission footer containing the `esc to cancel` hint
 ///
 /// Anchoring on whole lines (not substring-anywhere) is what keeps this from
 /// false-firing on code edits / diffs / prose that *quote* these strings
 /// inside source — Claude renders them on their own lines (with at most
 /// leading whitespace), while a quote in code has surrounding chars.
 pub fn has_pending_permission_prompt(pane: &str) -> bool {
-    let mut found_cursor = false;
-    let mut found_footer = false;
-    for line in pane.lines() {
-        let trimmed = line.trim();
-        if trimmed == "❯ 1. Yes" {
-            found_cursor = true;
-        }
-        if is_claude_permission_footer(trimmed) {
-            found_footer = true;
-        }
-        if found_cursor && found_footer {
-            return true;
-        }
-    }
-    false
+    has_claude_option_menu(pane)
+        && pane
+            .lines()
+            .any(|line| is_claude_permission_footer(line.trim()))
+}
+
+/// A numbered menu with a `1. Yes` option and the `❯` cursor on an option,
+/// whatever footer sits under it. Lets auto mode say it could not read a
+/// prompt whose footer changed, instead of silently skipping it.
+pub fn has_claude_option_menu(pane: &str) -> bool {
+    let options = || pane.lines().filter_map(claude_option);
+    options().any(|(_, number, text)| number == 1 && is_yes_option(text))
+        && options().any(|(selected, _, _)| selected)
 }
 
 /// True iff the captured pane shows Codex's native approval UI.
@@ -1250,27 +1290,30 @@ fn is_codex_choice(line: &str) -> bool {
 /// header line (e.g. "Bash command", "Edit file") is dropped since the tool
 /// name is already in the row prefix.
 ///
-/// We don't anchor on "Do you want to" — it varies by tool and version.
+/// The question above the options ("Do you want to proceed?") varies by tool
+/// and version, so any question line directly above them is skipped.
 pub fn parse_pending_brief(pane: &str) -> Option<String> {
+    Some(pending_lines(pane, Some(20))?.join(" "))
+}
+
+/// The prompt's content lines, top to bottom: everything between the outer
+/// separator and the options, minus the question, inner separators and the
+/// chip header. `cap` stops after that many lines counted from the bottom.
+fn pending_lines(pane: &str, cap: Option<usize>) -> Option<Vec<&str>> {
     let lines: Vec<&str> = pane.lines().collect();
-    let opt_idx = lines.iter().rposition(|l| l.contains("1. Yes"))?;
+    let opt_idx = lines.iter().rposition(|l| is_first_yes_option(l))?;
+    let above = prompt_question(&lines[..opt_idx]).unwrap_or(opt_idx);
     let mut collected: Vec<&str> = Vec::new();
-    for line in lines[..opt_idx].iter().rev() {
+    for line in lines[..above].iter().rev() {
         let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if trimmed.starts_with("Do you want") {
+        if trimmed.is_empty() || is_inner_separator(trimmed) {
             continue;
         }
         if is_outer_separator(trimmed) {
             break;
         }
-        if is_inner_separator(trimmed) {
-            continue;
-        }
         collected.push(trimmed);
-        if collected.len() >= 20 {
+        if cap.is_some_and(|cap| collected.len() >= cap) {
             break;
         }
     }
@@ -1284,7 +1327,7 @@ pub fn parse_pending_brief(pane: &str) -> Option<String> {
     if collected.first().is_some_and(|l| is_chip_header(l)) {
         collected.remove(0);
     }
-    Some(collected.join(" "))
+    Some(collected)
 }
 
 /// Like `parse_pending_brief` but unbounded: no 20-line cap, joins with
@@ -1293,33 +1336,7 @@ pub fn parse_pending_brief(pane: &str) -> Option<String> {
 /// a confident decision. Anchor and separator logic are identical to
 /// `parse_pending_brief`.
 pub fn parse_pending_full(pane: &str) -> Option<String> {
-    let lines: Vec<&str> = pane.lines().collect();
-    let opt_idx = lines.iter().rposition(|l| l.contains("1. Yes"))?;
-    let mut collected: Vec<&str> = Vec::new();
-    for line in lines[..opt_idx].iter().rev() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if trimmed.starts_with("Do you want") {
-            continue;
-        }
-        if is_outer_separator(trimmed) {
-            break;
-        }
-        if is_inner_separator(trimmed) {
-            continue;
-        }
-        collected.push(trimmed);
-    }
-    if collected.is_empty() {
-        return None;
-    }
-    collected.reverse();
-    if collected.first().is_some_and(|l| is_chip_header(l)) {
-        collected.remove(0);
-    }
-    Some(collected.join("\n"))
+    Some(pending_lines(pane, None)?.join("\n"))
 }
 
 /// A full-width rule, optionally carrying a session-name label
@@ -1570,6 +1587,65 @@ Esc to cancel · Tab to amend · ctrl+e to explain
 "#;
 
         assert!(has_pending_permission_prompt(pane));
+    }
+
+    #[test]
+    fn permission_prompts_survive_cosmetic_ui_changes() {
+        for pane in [
+            include_str!("../tests/fixtures/claude-prompts/shell.txt"),
+            include_str!("../tests/fixtures/claude-prompts/edit.txt"),
+            include_str!("../tests/fixtures/claude-prompts/mcp.txt"),
+            include_str!("../tests/fixtures/claude-prompts/managed-confirmation.txt"),
+        ] {
+            let original = claude_permission_prompt(pane).unwrap();
+            let footer = pane
+                .lines()
+                .find(|line| is_claude_permission_footer(line.trim()))
+                .unwrap();
+            let variants = [
+                pane.replace(footer, &footer.to_lowercase()),
+                pane.replace(footer, &footer.to_uppercase()),
+                pane.replace(footer, "ctrl+e to explain · esc to cancel · tab to amend"),
+                pane.replace("❯ 1. Yes", "❯1. Yes"),
+                pane.replace("❯ 1. Yes", "❯ 1. yes"),
+                pane.replace("Do you want to proceed?", "Allow this action?"),
+                pane.replace("Run shell command", "run shell command"),
+                pane.replace(footer, "←/→ to navigate · Esc to cancel"),
+            ];
+            for variant in &variants {
+                assert!(has_pending_permission_prompt(variant), "{variant}");
+                let prompt = claude_permission_prompt_checked(variant)
+                    .unwrap_or_else(|err| panic!("{err}:\n{variant}"));
+                assert!(prompt.approval_selected, "{variant}");
+                assert_eq!(
+                    prompt.audit_body(&["says to ask".into()]).to_lowercase(),
+                    original.audit_body(&["says to ask".into()]).to_lowercase(),
+                    "{variant}"
+                );
+            }
+
+            let quoted = pane.replace(footer, "echo 'x' · esc to cancel");
+            assert!(claude_permission_prompt(&quoted).is_none());
+            let renamed = pane.replace(footer, "esc to close");
+            assert!(has_claude_option_menu(&renamed));
+            assert!(!has_pending_permission_prompt(&renamed));
+            assert!(claude_permission_prompt(&renamed).is_none());
+        }
+    }
+
+    #[test]
+    fn a_content_line_ending_in_a_question_mark_stays_in_the_body() {
+        let pane = include_str!("../tests/fixtures/claude-prompts/mcp.txt").replace(
+            "Permission rule mcp__jira__createJiraIssue requires confirmation for this tool.\n",
+            "title: Why is the build red?\n",
+        );
+        let prompt = claude_permission_prompt(&pane).unwrap();
+        assert!(prompt.body.ends_with("title: Why is the build red?"));
+        let shell = include_str!("../tests/fixtures/claude-prompts/shell.txt")
+            .replace("Do you want to proceed?\n", "")
+            .replace("│ cargo test", "│ test -f x || echo missing?");
+        let prompt = claude_permission_prompt(&shell).unwrap();
+        assert!(prompt.body.ends_with("│ test -f x || echo missing?"));
     }
 
     #[test]

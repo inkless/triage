@@ -1327,7 +1327,7 @@ fn is_auto_auditable_claude_tool(tool_name: &str) -> bool {
 /// not read, plus the screen it failed on. `None` when the prompt is readable,
 /// is a question or plan for the human, or there is no prompt at all.
 fn unreadable_claude_prompt(content: &str) -> Option<&'static str> {
-    if !tmux::has_pending_permission_prompt(&tmux::strip_ansi(content))
+    if !tmux::has_claude_option_menu(&tmux::strip_ansi(content))
         || tmux::has_claude_user_choice_prompt(content)
     {
         return None;
@@ -2577,6 +2577,11 @@ esac
         assert_eq!(
             super::unreadable_claude_prompt(&format!("{shell}\nsomething new below\n")),
             Some("extra lines below the 'Esc to cancel' footer")
+        );
+        // A future footer wording must surface as unreadable, not go quiet.
+        assert_eq!(
+            super::unreadable_claude_prompt(&shell.replace("Esc to cancel", "esc to close")),
+            Some("no 'Esc to cancel' footer on screen")
         );
     }
 }
