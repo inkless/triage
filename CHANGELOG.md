@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.9.0](https://github.com/inkless/triage/compare/v0.8.0...v0.9.0) (2026-12-10)
+
+
+### Features
+
+* **auto:** configure the auditor's Codex model and reasoning effort ([8a51a76](https://github.com/inkless/triage/commit/8a51a760f5207d2447052084b33b3763bb6910a8))
+* **auto:** switch the auditor between Codex and Claude ([03838c8](https://github.com/inkless/triage/commit/03838c8c28111c5fb905f343c5102f90cd5c3af7))
+
+
+### Bug Fixes
+
+* auditor update ([7a8c274](https://github.com/inkless/triage/commit/7a8c274e5eba2823269e4820d0117dd7957f4e45))
+* **auto:** audit a scraped prompt once when its tool name resolves ([62cebcc](https://github.com/inkless/triage/commit/62cebccc8f61466a8f8c5d2bba9a40ba3e46e1fa))
+* **auto:** keep MCP tools out of the Claude auditor without strict config ([130e749](https://github.com/inkless/triage/commit/130e749b08d0c0f4bee76736d0e0a218289f4260))
+* **auto:** let the auditor decide managed-settings prompts ([42aae60](https://github.com/inkless/triage/commit/42aae6032d127450062d50b1dd0990faeb20178f))
+* **auto:** match Claude permission prompts by shape, not exact text ([7d2dad6](https://github.com/inkless/triage/commit/7d2dad6489779395ed31641450b15f59cdcf2acd))
+* **auto:** use GPT-6 Luna for audits ([5f24f79](https://github.com/inkless/triage/commit/5f24f79d4c81f9c17d4b81bff67e94c4f5e4c0d8))
+* **codex:** ignore zombie processes during discovery ([97f9f82](https://github.com/inkless/triage/commit/97f9f8239dc016b4720177ad0a301917d763611d))
+
 ## [0.8.0](https://github.com/inkless/triage/compare/v0.7.0...v0.8.0) (2026-11-15)
 
 
