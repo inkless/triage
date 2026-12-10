@@ -1269,10 +1269,9 @@ fn prompt_fingerprint(payload: &AutoAuditPayload) -> u64 {
     match (&payload.pending, &payload.opencode_request) {
         (Some(pending), _) => pending.uuid.hash(&mut hasher),
         (None, Some(request)) => request.id.hash(&mut hasher),
-        (None, None) => {
-            payload.tool_name.hash(&mut hasher);
-            payload.tool_input.hash(&mut hasher);
-        }
+        // The tool name is left out: a pane-scraped prompt is first seen as
+        // "?" and gets its name a tick later, which must not re-audit it.
+        (None, None) => payload.tool_input.hash(&mut hasher),
     }
     hasher.finish()
 }
@@ -2443,6 +2442,21 @@ esac
         assert_ne!(
             prompt_fingerprint(&payload("summary: first")),
             prompt_fingerprint(&payload("summary: second"))
+        );
+    }
+
+    #[test]
+    fn a_resolved_tool_name_is_the_same_prompt() {
+        let payload = |tool: &str| AutoAuditPayload {
+            tool_name: tool.to_string(),
+            tool_input: "Bash command\n│ gh run rerun 1 --failed".to_string(),
+            pending: None,
+            claude_prompt: None,
+            opencode_request: None,
+        };
+        assert_eq!(
+            prompt_fingerprint(&payload("?")),
+            prompt_fingerprint(&payload("Bash"))
         );
     }
 
