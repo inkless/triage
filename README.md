@@ -1,6 +1,6 @@
 # triage
 
-A Rust TUI to **triage parallel Claude Code and Codex CLI sessions across tmux panes** — sort by attention priority, optionally let a Codex auditor handle routine approvals so you don't babysit every prompt.
+A Rust TUI to **triage parallel Claude Code and Codex CLI sessions across tmux panes** — sort by attention priority, optionally let a Codex or Claude auditor handle routine approvals so you don't babysit every prompt.
 
 Reads files the agents already write:
 
@@ -422,7 +422,7 @@ Known limits:
 
 Toggle with `A`. Off by default; persists across restart.
 
-Auto mode uses an authenticated `codex exec` on PATH (by default `gpt-6-luna` at low reasoning effort; see `[auditor]` below) to review captured tool requests from blocked Claude, Codex, or opencode sessions. The auditor runs from the system temporary directory with read-only sandboxing, ephemeral sessions, and no interactive approval channel. It receives the recent recap, user intent, and full tool request, then returns `APPROVE`, `DENY`, or `WAIT` with a one-line reason.
+Auto mode uses an authenticated auditor CLI on PATH (by default `codex exec` with `gpt-6-luna` at low reasoning effort; set `[auditor].backend = "claude"` for `claude -p` with Sonnet, or press `B` to switch while triage runs) to review captured tool requests from blocked Claude, Codex, or opencode sessions. The auditor runs from the system temporary directory with read-only sandboxing, ephemeral sessions, and no interactive approval channel. It receives the recent recap, user intent, and full tool request, then returns `APPROVE`, `DENY`, or `WAIT` with a one-line reason.
 
 - `APPROVE` / `DENY` route through the same machinery as manual `a`/`d` (Claude hook decision file when available, tmux send-keys fallback; Codex visible-prompt routing; the opencode server for the audited request id).
 - For opencode, `a`/`d` and auto mode answer only the request shown on the row, and only while it is still pending. The auditor gets the tool call's full input and the user's latest prompt; a non-shell request whose input cannot be read whole waits for a person.
@@ -439,7 +439,7 @@ Decisions append to `~/.config/triage/auto-decisions.jsonl` (one JSON object per
 
 **Safety**: the prompt explicitly approves routine repo work (Read/Glob/Grep, builds, tests, git ops, `gh pr create/edit`, file edits in the repo) plus Jira issue creation and status transitions. It denies destructive actions (`rm -rf`, force-push to main, dropping data, `sudo`, shared-infrastructure writes), and WAITs when the action itself is in a middle zone — unfamiliar API, unreadable Bash flags, paths outside the repo. Customize via `~/.config/triage/auditor-prompt.md`.
 
-Triage records elapsed time for each Codex audit. The Codex CLI does not report per-call USD cost. Subprocess failures and invalid responses produce `WAIT`.
+Triage records elapsed time, backend, model and effort for each audit. Claude audits also record USD cost (capped at `--max-budget-usd 1.00` per call); the Codex CLI does not report per-call cost. Subprocess failures and invalid responses produce `WAIT`.
 
 ## Hook setup (optional)
 
@@ -496,11 +496,18 @@ context_window = 1000000   # bypass auto-detect (use the 1M window)
 mode = "hook"  # "hook" or "tmux"; Claude only. Codex approvals always use tmux.
 
 [auditor]
-model = "gpt-6-luna"       # Codex model for audits; "" uses Codex's own default
-reasoning_effort = "low"   # Codex model_reasoning_effort; "" uses Codex's own default
+backend = "codex"          # "codex" (default) or "claude"; press B in the TUI to switch
 # Optional. Triage preserves all footers by default. Example: hide a managed
 # ask rule's footer from the auditor so it judges only the command.
 # claude_footer_trims = ["from enterprise managed settings says to ask"]
+
+[auditor.codex]            # used when the auditor is codex
+model = "gpt-6-luna"       # "" uses Codex's own default
+reasoning_effort = "low"   # Codex model_reasoning_effort; "" uses Codex's own default
+
+[auditor.claude]           # used when the auditor is claude
+model = "claude-sonnet-5-5"
+reasoning_effort = "low"   # passed as --effort (low, medium, high, xhigh, max)
 
 [interrupt]
 # Session-long MCP servers launched as `uv tool uvx --from <from> <command>`.

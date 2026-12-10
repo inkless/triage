@@ -31,23 +31,77 @@ pub struct Config {
     pub send: SendConfig,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuditorBackend {
+    #[default]
+    Codex,
+    Claude,
+}
+
+impl AuditorBackend {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AuditorBackend::Codex => "codex",
+            AuditorBackend::Claude => "claude",
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            AuditorBackend::Codex => AuditorBackend::Claude,
+            AuditorBackend::Claude => AuditorBackend::Codex,
+        }
+    }
+}
+
+/// `[auditor]`. `backend` picks the startup auditor; the TUI's `B` key
+/// switches it for the running session. Each backend keeps its own model
+/// settings so switching never hands one CLI the other's model name.
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct AuditorConfig {
     pub claude_footer_trims: Vec<String>,
-    /// Codex model for audits; empty uses Codex's own default.
-    pub model: String,
-    /// Codex `model_reasoning_effort`; empty uses Codex's own default.
-    pub reasoning_effort: String,
+    pub backend: AuditorBackend,
+    pub codex: AuditorModel,
+    pub claude: AuditorModel,
 }
 
-impl Default for AuditorConfig {
-    fn default() -> Self {
-        Self {
-            claude_footer_trims: Vec::new(),
-            model: "gpt-6-luna".to_string(),
-            reasoning_effort: "low".to_string(),
+/// Unset fields use the backend's default; an empty string leaves the
+/// CLI's own default.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct AuditorModel {
+    pub model: Option<String>,
+    pub reasoning_effort: Option<String>,
+}
+
+impl AuditorConfig {
+    fn settings(&self) -> &AuditorModel {
+        match self.backend {
+            AuditorBackend::Codex => &self.codex,
+            AuditorBackend::Claude => &self.claude,
         }
+    }
+
+    pub fn effective_model(&self) -> Option<&str> {
+        let default = match self.backend {
+            AuditorBackend::Codex => "gpt-6-luna",
+            AuditorBackend::Claude => "claude-sonnet-5-5",
+        };
+        configured_or(self.settings().model.as_deref(), default)
+    }
+
+    pub fn effective_reasoning_effort(&self) -> Option<&str> {
+        configured_or(self.settings().reasoning_effort.as_deref(), "low")
+    }
+}
+
+fn configured_or<'a>(value: Option<&'a str>, default: &'a str) -> Option<&'a str> {
+    match value.map(str::trim) {
+        None => Some(default),
+        Some("") => None,
+        Some(value) => Some(value),
     }
 }
 
@@ -424,17 +478,30 @@ mod tests {
     #[test]
     fn auditor_model_and_effort_default_and_override() {
         let auditor = Config::default().auditor;
-        assert_eq!(
-            (auditor.model.as_str(), auditor.reasoning_effort.as_str()),
-            ("gpt-6-luna", "low")
-        );
+        assert_eq!(auditor.backend, AuditorBackend::Codex);
+        assert_eq!(auditor.effective_model(), Some("gpt-6-luna"));
+        assert_eq!(auditor.effective_reasoning_effort(), Some("low"));
         let omitted: DiskConfig = toml::from_str("[auditor]\nclaude_footer_trims = []").unwrap();
-        assert_eq!(Config::from(omitted).auditor.model, "gpt-6-luna");
-        let custom: DiskConfig =
-            toml::from_str("[auditor]\nmodel = \"gpt-6.2-sol\"\nreasoning_effort = \"\"").unwrap();
-        let auditor = Config::from(custom).auditor;
-        assert_eq!(auditor.model, "gpt-6.2-sol");
-        assert!(auditor.reasoning_effort.is_empty());
+        assert_eq!(
+            Config::from(omitted).auditor.effective_model(),
+            Some("gpt-6-luna")
+        );
+        let custom: DiskConfig = toml::from_str(
+            "[auditor]\n[auditor.codex]\nmodel = \"gpt-6.2-sol\"\nreasoning_effort = \"\"\n[auditor.claude]\nmodel = \"claude-haiku-5-5\"",
+        )
+        .unwrap();
+        let mut auditor = Config::from(custom).auditor;
+        assert_eq!(auditor.effective_model(), Some("gpt-6.2-sol"));
+        assert_eq!(auditor.effective_reasoning_effort(), None);
+        auditor.backend = auditor.backend.toggled();
+        assert_eq!(auditor.backend, AuditorBackend::Claude);
+        assert_eq!(auditor.effective_model(), Some("claude-haiku-5-5"));
+        assert_eq!(auditor.effective_reasoning_effort(), Some("low"));
+        let claude: DiskConfig = toml::from_str("[auditor]\nbackend = \"claude\"").unwrap();
+        let auditor = Config::from(claude).auditor;
+        assert_eq!(auditor.backend, AuditorBackend::Claude);
+        assert_eq!(auditor.effective_model(), Some("claude-sonnet-5-5"));
+        assert!(toml::from_str::<DiskConfig>("[auditor]\nbackend = \"gemini\"").is_err());
     }
 
     #[test]

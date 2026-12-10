@@ -1075,17 +1075,24 @@ fn header_status_spans(app: &AppState, width: u16) -> Vec<Span<'static>> {
         LayoutMode::Narrow => " ",
         LayoutMode::Medium | LayoutMode::Wide | LayoutMode::Compact => " · ",
     };
-    vec![
-        Span::styled(
-            auto_mode_label_parts(app.autonomous, app.audit_in_flight.len(), width),
-            auto_mode_style(app),
-        ),
+    let mut spans = vec![Span::styled(
+        auto_mode_label_parts(app.autonomous, app.audit_in_flight.len(), width),
+        auto_mode_style(app),
+    )];
+    if app.autonomous && mode != LayoutMode::Narrow {
+        spans.push(Span::styled(
+            format!(" ({})", app.config.auditor.backend.as_str()),
+            Style::default().fg(Color::DarkGray),
+        ));
+    }
+    spans.extend([
         Span::styled(separator, Style::default().fg(Color::DarkGray)),
         Span::styled(
             phone_mode_label_parts(app.phone_push_enabled, width),
             phone_mode_style(app.phone_push_enabled),
         ),
-    ]
+    ]);
+    spans
 }
 
 fn auto_mode_label_parts(autonomous: bool, in_flight: usize, width: u16) -> String {
@@ -3108,7 +3115,7 @@ fn draw_key_help(f: &mut Frame, area: Rect) {
         ]),
         Line::from("  A auto mode                    P phone push     m mute"),
         Line::from("  w watch                        * pin to top     R rename"),
-        Line::from("  N new agent"),
+        Line::from("  N new agent                    B switch auditor (codex/claude)"),
         Line::from(""),
         Line::from(vec![
             Span::raw("  "),

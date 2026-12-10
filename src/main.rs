@@ -900,6 +900,15 @@ fn handle_key(app: &mut AppState, code: KeyCode, mods: KeyModifiers) -> bool {
                 if app.autonomous { "ON" } else { "off" }
             ));
         }
+        KeyCode::Char('B') => {
+            let auditor = &mut app.config.auditor;
+            auditor.backend = auditor.backend.toggled();
+            app.status_msg = Some(format!(
+                "auditor: {} ({}) for this session; [auditor].backend sets the startup default",
+                auditor.backend.as_str(),
+                auditor.effective_model().unwrap_or("CLI default model")
+            ));
+        }
         KeyCode::Char('P') => {
             app.toggle_phone_push();
             app.status_msg = Some(format!(
