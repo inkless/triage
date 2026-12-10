@@ -243,7 +243,11 @@ fn run_claude(
         "--no-session-persistence",
         "--tools",
         "",
-        "--strict-mcp-config",
+        // Not --strict-mcp-config: enterprise installs refuse it while a
+        // managed MCP config exists. Denying MCP tools keeps their schemas
+        // (hundreds of thousands of tokens) out of the context.
+        "--disallowedTools",
+        "mcp__*",
         "--disable-slash-commands",
         // Per-call cap; one audit runs per blocked prompt.
         "--max-budget-usd",
