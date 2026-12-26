@@ -216,8 +216,6 @@ fn run_codex(
         "--sandbox",
         "read-only",
         "-c",
-        r#"cli_auth_credentials_store="auto""#,
-        "-c",
         r#"web_search="disabled""#,
         "--disable",
         "shell_tool",
