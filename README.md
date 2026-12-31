@@ -1,5 +1,10 @@
 # triage
 
+> [!WARNING]
+> **Deprecated in favor of [Bazhen](https://bazhen.dev) ([inkless/bazhen](https://github.com/inkless/bazhen)).**
+> Bazhen runs Claude Code, Codex and opencode agents in durable terminals, with one Needs you list,
+> tasks, peer messaging and a web or desktop client. Use Bazhen instead of triage.
+
 A Rust TUI to **triage parallel Claude Code and Codex CLI sessions across tmux panes** — sort by attention priority, optionally let a Codex or Claude auditor handle routine approvals so you don't babysit every prompt.
 
 Reads files the agents already write:
